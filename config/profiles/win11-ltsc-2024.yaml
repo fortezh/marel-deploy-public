@@ -1,0 +1,13 @@
+id: win11-ltsc-2024
+name: "Windows 11 Enterprise LTSC 2024 (SK)"
+os_family: windows
+wim_path: wim/win11-ltsc-2024/install.wim
+wim_index: 1
+locale: sk-SK
+keyboard: "041b:0000041b"
+timezone: "Central Europe Standard Time"
+local_admin_user: marel-admin
+allow_online_winget: false
+offline_apps:
+  - 7zip
+install_qemu_guest_agent: true

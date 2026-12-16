@@ -1,0 +1,474 @@
+#Requires -RunAsAdministrator
+<#
+.SYNOPSIS
+    MAREL Deploy HTTP Pull Post-Install Bootstrapper (Phase 3A)
+    Target MAC: {{ mac }} | Hostname: {{ hostname }} | Profile: {{ profile.id }}
+#>
+
+$ErrorActionPreference = "Stop"
+$Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+$ApiBase = "{{ api_base_url }}"
+$FilesBase = "{{ files_url }}"
+$TargetMac = "{{ mac }}"
+$ProfileId = "{{ profile.id }}"
+$LiveNiniteMode = {% if live_ninite %}$true{% else %}$false{% endif %}
+$LivePin = "{{ live_pin | default('') }}"
+$AllowOnlineWinget = {% if allow_online_winget %}$true{% else %}$false{% endif %}
+$WorkDir = Join-Path $env:TEMP "marel-deploy-bootstrap"
+New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
+
+function Send-DeployStatus {
+    param(
+        [string]$State,
+        [string]$Message,
+        [hashtable]$Details = @{}
+    )
+{% if live_ninite %}
+    $body = @{
+        status = $State
+        hostname = $env:COMPUTERNAME
+        message = $Message
+        details = $Details
+    } | ConvertTo-Json -Depth 6 -Compress
+    try {
+        Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$ApiBase/r/$LivePin/status" -ContentType "application/json" -Body $body -TimeoutSec 10 | Out-Null
+    } catch {
+        Write-Warning "Failed to post live status ($State): $_"
+    }
+{% else %}
+    $body = @{
+        mac = $TargetMac
+        state = $State
+        profile = $ProfileId
+        message = $Message
+        details = $Details
+    } | ConvertTo-Json -Depth 6 -Compress
+    try {
+        Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$ApiBase/api/webhook/status" -ContentType "application/json" -Body $body -TimeoutSec 10 | Out-Null
+    } catch {
+        Write-Warning "Failed to post webhook status ($State): $_"
+    }
+{% endif %}
+}
+
+function Invoke-PantherCredentialCleanup {
+    $pantherTargets = @(
+        "C:\Windows\Panther\unattend.xml",
+        "C:\Windows\Panther\Unattend.xml",
+        "C:\Windows\Panther\Unattend\unattend.xml",
+        "C:\Windows\System32\Sysprep\unattend.xml"
+    )
+    $cleanedFiles = @()
+    foreach ($p in $pantherTargets) {
+        if (Test-Path -LiteralPath $p) {
+            try {
+                $raw = Get-Content -LiteralPath $p -Raw -ErrorAction Stop
+                $scrubbed = $raw -replace '<Value>.*?</Value>', '<Value></Value>'
+                Set-Content -LiteralPath $p -Value $scrubbed -Encoding UTF8 -Force
+                Remove-Item -LiteralPath $p -Force -ErrorAction Stop
+                $cleanedFiles += $p
+            } catch {
+                Write-Warning "Panther cleanup warning on $p : $_"
+            }
+        }
+    }
+    try {
+        $winlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+        if (Test-Path $winlogon) {
+            Set-ItemProperty -Path $winlogon -Name "AutoAdminLogon" -Value "0" -ErrorAction SilentlyContinue
+            Remove-ItemProperty -Path $winlogon -Name "DefaultPassword" -ErrorAction SilentlyContinue
+        }
+    } catch {
+        Write-Warning "Winlogon cleanup warning: $_"
+    }
+    return $cleanedFiles
+}
+
+try {
+    $osInfo = Get-CimInstance Win32_OperatingSystem
+{% if not live_ninite %}
+    Send-DeployStatus -State "os_first_boot" -Message "FirstLogon bootstrap started on $env:COMPUTERNAME" -Details @{
+        os_caption = $osInfo.Caption
+        os_build = $osInfo.BuildNumber
+    }
+
+    # Basic system optimizations (telemetry & consumer features off)
+    try {
+        New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent" -Force | Out-Null
+        Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent" -Name "DisableWindowsConsumerFeatures" -Value 1 -Type DWord
+        New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo" -Force | Out-Null
+        Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo" -Name "Enabled" -Value 0 -Type DWord
+    } catch {
+        Write-Warning "Registry optimization warning: $_"
+    }
+
+    # --- Step A: Create & configure local user accounts ---
+    $accountsSpec = @(
+    {% for acc in job_accounts %}
+        @{
+            Username = '{{ acc.username | ps_quote }}'
+            Role = '{{ acc.role | ps_quote }}'
+            Password = '{{ acc.password | ps_quote }}'
+            RequireChange = {% if acc.require_password_change %}$true{% else %}$false{% endif %}
+        }{% if not loop.last %},{% endif %}
+    {% endfor %}
+    )
+
+    $accountsConfigured = @()
+    foreach ($acc in $accountsSpec) {
+        $uName = $acc.Username
+        $uRole = $acc.Role
+        $targetGroup = if ($uRole -eq "admin") { "Administrators" } else { "Users" }
+        try {
+            $existingUser = Get-LocalUser -Name $uName -ErrorAction SilentlyContinue
+            if (-not $existingUser) {
+                if ([string]::IsNullOrEmpty($acc.Password)) {
+                    New-LocalUser -Name $uName -NoPassword -PasswordNeverExpires | Out-Null
+                } else {
+                    $secPw = ConvertTo-SecureString $acc.Password -AsPlainText -Force
+                    New-LocalUser -Name $uName -Password $secPw | Out-Null
+                }
+            } else {
+                if (-not [string]::IsNullOrEmpty($acc.Password)) {
+                    $secPw = ConvertTo-SecureString $acc.Password -AsPlainText -Force
+                    Set-LocalUser -Name $uName -Password $secPw | Out-Null
+                }
+            }
+
+            $inGroup = Get-LocalGroupMember -Group $targetGroup -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*\$uName" -or $_.Name -eq $uName }
+            if (-not $inGroup) {
+                Add-LocalGroupMember -Group $targetGroup -Member $uName -ErrorAction SilentlyContinue
+            }
+
+            if ($acc.RequireChange) {
+                & net.exe user "$uName" /logonpasswordchg:yes | Out-Null
+            }
+
+            $accountsConfigured += @{
+                username = $uName
+                role = $uRole
+                require_password_change = [bool]$acc.RequireChange
+            }
+        } catch {
+            Write-Warning "Account provisioning failed for $uName : $_"
+        } finally {
+            $acc.Password = ""
+        }
+    }
+
+    # --- Step B: Immediately scrub/remove sensitive unattend.xml credentials in Panther ---
+    $cleanedPantherPaths = Invoke-PantherCredentialCleanup
+{% else %}
+    Write-Host "[MAREL Live] Spustam hromadnu instalaciu (PIN=$LivePin) na $env:COMPUTERNAME..."
+{% endif %}
+
+    # --- Step C: Application installation (Local 1 Gbps SHA-256 Cache -> ODT -> WinGet) ---
+    $installedApps = @()
+    $skippedApps = @()
+
+    $manifest = $null
+    try {
+        $manifest = Invoke-RestMethod -UseBasicParsing -Uri "$FilesBase/cache/apps/manifest.json" -TimeoutSec 10
+    } catch {
+        Write-Warning "Local cache manifest unavailable: $_"
+    }
+
+    $catalogMeta = @{
+    {% for app_id, app_meta in app_catalog_map.items() %}
+        '{{ app_id | ps_quote }}' = @{
+            install_source = '{{ (app_meta.install_source or "local_cache") | ps_quote }}'
+            installer_type = '{{ (app_meta.installer_type or "exe") | ps_quote }}'
+            silent_args = '{{ (app_meta.silent_args or "") | ps_quote }}'
+            winget_id = '{{ (app_meta.winget_id or "") | ps_quote }}'
+            extract_dir = '{{ (app_meta.extract_dir or "") | ps_quote }}'
+            post_extract_cmd = '{{ (app_meta.post_extract_cmd or "") | ps_quote }}'
+        }
+    {% endfor %}
+    }
+
+    $appsRequested = @(
+    {% for app in selected_apps %}
+        '{{ app | ps_quote }}'{% if not loop.last %},{% endif %}
+    {% endfor %}
+    )
+
+    foreach ($appId in $appsRequested) {
+        $pkg = $null
+        if ($manifest -and $manifest.apps -and $manifest.apps.PSObject.Properties.Name -contains $appId) {
+            $pkg = $manifest.apps.$appId
+        }
+        $meta = $catalogMeta[$appId]
+        $installSource = if ($meta -and $meta.install_source) { $meta.install_source } else { "local_cache" }
+
+        # Priority 1: Microsoft Office Deployment Tool (ODT)
+        if ($installSource -eq "odt" -or $appId -eq "ms-office-odt") {
+            try {
+                $odtDir = Join-Path $WorkDir "odt"
+                New-Item -ItemType Directory -Force -Path $odtDir | Out-Null
+                $odtCfg = Join-Path $odtDir "configuration-sk.xml"
+                Invoke-WebRequest -Uri "$FilesBase/cache/odt/configuration-sk.xml" -OutFile $odtCfg -UseBasicParsing -TimeoutSec 30
+
+                $odtSetup = Join-Path $odtDir "setup.exe"
+                $odtInfo = if ($manifest -and $manifest.odt) { $manifest.odt } else { $null }
+                if ($odtInfo -and $odtInfo.installer_file -eq "setup.exe") {
+                    Invoke-WebRequest -Uri "$FilesBase/cache/odt/setup.exe" -OutFile $odtSetup -UseBasicParsing -TimeoutSec 120
+                    if ($odtInfo.installer_sha256) {
+                        $actualOdt = (Get-FileHash -Path $odtSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+                        if ($actualOdt -ne "$($odtInfo.installer_sha256)".ToLowerInvariant()) {
+                            throw "ODT setup.exe SHA256 mismatch"
+                        }
+                    }
+                } elseif ($odtInfo -and $odtInfo.installer_file -eq "officedeploymenttool.exe") {
+                    $odtSfx = Join-Path $odtDir "officedeploymenttool.exe"
+                    Invoke-WebRequest -Uri "$FilesBase/cache/odt/officedeploymenttool.exe" -OutFile $odtSfx -UseBasicParsing -TimeoutSec 120
+                    if ($odtInfo.installer_sha256) {
+                        $actualOdt = (Get-FileHash -Path $odtSfx -Algorithm SHA256).Hash.ToLowerInvariant()
+                        if ($actualOdt -ne "$($odtInfo.installer_sha256)".ToLowerInvariant()) {
+                            throw "ODT SFX SHA256 mismatch"
+                        }
+                    }
+                    Start-Process $odtSfx -ArgumentList "/quiet /extract:`"$odtDir`"" -Wait | Out-Null
+                } else {
+                    throw "ODT setup.exe not cached on server"
+                }
+
+                if (Test-Path $odtSetup) {
+                    $proc = Start-Process $odtSetup -ArgumentList "/configure `"$odtCfg`"" -WorkingDirectory $odtDir -Wait -PassThru
+                    if ($proc.ExitCode -eq 0 -or $proc.ExitCode -eq 3010) {
+                        $installedApps += "$appId(odt)"
+                    } else {
+                        $skippedApps += "$appId(odt-rc=$($proc.ExitCode))"
+                    }
+                } else {
+                    $skippedApps += "$appId(odt-missing-setup)"
+                }
+            } catch {
+                Write-Warning "ODT install failed for $appId : $_"
+                $skippedApps += "$appId(odt-error)"
+            }
+            continue
+        }
+
+        # Priority 1B: Paid/Managed TeamViewer Host (MSI + CUSTOMCONFIGID + Easy Access Assignment)
+        if ($appId -eq "teamviewer-host") {
+            {% if teamviewer_host %}
+            $tvMsiName = '{{ teamviewer_host.msi_filename | ps_quote }}'
+            $tvDst = Join-Path $WorkDir $tvMsiName
+            try {
+                Invoke-WebRequest -Uri "$FilesBase/cache/apps/$tvMsiName" -OutFile $tvDst -UseBasicParsing -TimeoutSec 180
+                {% if teamviewer_host.msi_sha256 %}
+                $actualTvHash = (Get-FileHash -Path $tvDst -Algorithm SHA256).Hash.ToLowerInvariant()
+                $expectedTvHash = '{{ teamviewer_host.msi_sha256 | ps_quote }}'.ToLowerInvariant()
+                if ($actualTvHash -ne $expectedTvHash) {
+                    throw "SHA256 mismatch for ${tvMsiName}: expected $expectedTvHash got $actualTvHash"
+                }
+                {% endif %}
+                $tvCustomId = '{{ teamviewer_host.custom_config_id | ps_quote }}'
+                $tvAssignId = '{{ teamviewer_host.assignment_id | ps_quote }}'
+                $tvAliasTmpl = '{{ teamviewer_host.device_alias_template | ps_quote }}'
+                $tvAlias = if ([string]::IsNullOrWhiteSpace($tvAliasTmpl) -or $tvAliasTmpl -eq "%COMPUTERNAME%") {
+                    $env:COMPUTERNAME
+                } else {
+                    $tvAliasTmpl.Replace("%COMPUTERNAME%", $env:COMPUTERNAME)
+                }
+                $tvProc = Start-Process msiexec.exe -ArgumentList "/i `"$tvDst`" /qn /norestart CUSTOMCONFIGID=$tvCustomId" -Wait -PassThru
+                if ($tvProc.ExitCode -eq 0 -or $tvProc.ExitCode -eq 3010) {
+                    Start-Sleep -Seconds 15
+                    $tvExe = "C:\Program Files\TeamViewer\TeamViewer.exe"
+                    if (-not (Test-Path -LiteralPath $tvExe)) {
+                        $tvExe86 = "C:\Program Files (x86)\TeamViewer\TeamViewer.exe"
+                        if (Test-Path -LiteralPath $tvExe86) {
+                            $tvExe = $tvExe86
+                        }
+                    }
+                    if (Test-Path -LiteralPath $tvExe) {
+                        & $tvExe assignment --id $tvAssignId --device-alias="$tvAlias" | Out-Null
+                        if ($LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
+                            $installedApps += "teamviewer-host"
+                        } else {
+                            $skippedApps += "teamviewer-host(assign-rc=$LASTEXITCODE)"
+                        }
+                    } else {
+                        $skippedApps += "teamviewer-host(missing-exe)"
+                    }
+                } else {
+                    $skippedApps += "teamviewer-host(msi-rc=$($tvProc.ExitCode))"
+                }
+            } catch {
+                Write-Warning "TeamViewer Host install failed: $_"
+                $skippedApps += "teamviewer-host(error)"
+            }
+            {% else %}
+            $skippedApps += "teamviewer-host(not-configured)"
+            {% endif %}
+            continue
+        }
+
+        # Priority 2: Local 1 Gbps Cache with SHA-256 verification
+        $isCached = $false
+        if ($pkg -and $pkg.filename) {
+            $isCached = if ($null -ne $pkg.PSObject.Properties["cached"]) { [bool]$pkg.cached } else { $true }
+        }
+        if ($isCached) {
+            $dst = Join-Path $WorkDir $pkg.filename
+            try {
+                Invoke-WebRequest -Uri "$FilesBase/cache/apps/$($pkg.filename)" -OutFile $dst -UseBasicParsing -TimeoutSec 180
+                if ($pkg.sha256) {
+                    $actualHash = (Get-FileHash -Path $dst -Algorithm SHA256).Hash.ToLowerInvariant()
+                    $expectedHash = "$($pkg.sha256)".ToLowerInvariant()
+                    if ($actualHash -ne $expectedHash) {
+                        throw "SHA256 mismatch for $($pkg.filename): expected $expectedHash got $actualHash"
+                    }
+                }
+
+                $instType = if ($pkg.installer_type) { "$($pkg.installer_type)" } elseif ($meta) { $meta.installer_type } else { "exe" }
+                $silentArgs = if ($pkg.silent_args) { "$($pkg.silent_args)" } elseif ($meta) { $meta.silent_args } else { "" }
+
+                if ($instType -eq "msi") {
+                    $args = if ($silentArgs) { "/i `"$dst`" $silentArgs" } else { "/i `"$dst`" /qn /norestart" }
+                    $proc = Start-Process msiexec.exe -ArgumentList $args -Wait -PassThru
+                    $rc = $proc.ExitCode
+                } elseif ($instType -eq "zip") {
+                    $extractDir = if ($pkg.extract_dir) { "$($pkg.extract_dir)" } elseif ($meta -and $meta.extract_dir) { $meta.extract_dir } else { Join-Path "C:\Tools" $appId }
+                    New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+                    Expand-Archive -Path $dst -DestinationPath $extractDir -Force
+                    $postCmd = if ($pkg.post_extract_cmd) { "$($pkg.post_extract_cmd)" } elseif ($meta) { $meta.post_extract_cmd } else { "" }
+                    if ($postCmd) {
+                        $proc = Start-Process cmd.exe -ArgumentList "/c $postCmd" -WorkingDirectory $extractDir -Wait -PassThru
+                        $rc = $proc.ExitCode
+                    } else {
+                        $rc = 0
+                    }
+                } elseif ($instType -eq "portable_exe") {
+                    $pubDesktop = "C:\Users\Public\Desktop"
+                    New-Item -ItemType Directory -Force -Path $pubDesktop | Out-Null
+                    Copy-Item -Path $dst -Destination (Join-Path $pubDesktop $pkg.filename) -Force
+                    $rc = 0
+                } else {
+                    $args = if ($silentArgs) { $silentArgs } else { "/S" }
+                    $proc = Start-Process $dst -ArgumentList $args -Wait -PassThru
+                    $rc = $proc.ExitCode
+                }
+
+                if ($rc -eq 0 -or $rc -eq 3010) {
+                    $installedApps += $appId
+                    if ($appId -eq "rustdesk") {
+                        try {
+                            $rdCfgDir = "C:\ProgramData\RustDesk\config"
+                            New-Item -ItemType Directory -Force -Path $rdCfgDir | Out-Null
+                            Invoke-WebRequest -Uri "$FilesBase/cache/apps/rustdesk-config.toml" -OutFile (Join-Path $rdCfgDir "RustDesk2.toml") -UseBasicParsing -TimeoutSec 10
+                        } catch {
+                            # Optional custom RustDesk relay config not present on server
+                        }
+                    }
+                } else {
+                    Write-Warning "Installer for $appId returned exit code $rc"
+                    $skippedApps += "$appId(rc=$rc)"
+                }
+            } catch {
+                Write-Warning "Offline install failed for $appId : $_"
+                $skippedApps += "$appId(error)"
+            }
+            continue
+        }
+
+        # Special fallback for qemu-guest-agent directly from /drivers/virtio
+        if ($appId -eq "qemu-guest-agent") {
+            $qgaMsi = Join-Path $WorkDir "qemu-ga-x86_64.msi"
+            try {
+                Invoke-WebRequest -Uri "$FilesBase/drivers/virtio/qemu-ga-x86_64.msi" -OutFile $qgaMsi -UseBasicParsing -TimeoutSec 60
+                $p = Start-Process msiexec.exe -ArgumentList "/i `"$qgaMsi`" /qn /norestart" -Wait -PassThru
+                if ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010) {
+                    $installedApps += "qemu-guest-agent"
+                } else {
+                    $skippedApps += "qemu-guest-agent(rc=$($p.ExitCode))"
+                }
+            } catch {
+                $skippedApps += "qemu-guest-agent(error)"
+            }
+            continue
+        }
+
+        # Priority 3: WinGet online fallback (only when explicitly enabled)
+        $wingetId = if ($pkg -and $pkg.winget_id) { "$($pkg.winget_id)" } elseif ($meta -and $meta.winget_id) { $meta.winget_id } else { "" }
+        if ($AllowOnlineWinget -and $wingetId -and (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            try {
+                & winget.exe install --id $wingetId --silent --accept-package-agreements --accept-source-agreements
+                if ($LASTEXITCODE -eq 0) {
+                    $installedApps += "$appId(winget)"
+                } else {
+                    $skippedApps += "$appId(winget-rc=$LASTEXITCODE)"
+                }
+            } catch {
+                $skippedApps += "$appId(winget-err)"
+            }
+        } else {
+            $skippedApps += "$appId(not-cached)"
+        }
+    }
+
+    # --- Step D: Optional MAREL Servisny disk desktop shortcut ---
+    $toolboxShortcutCreated = $false
+{% if create_toolbox_shortcut %}
+    try {
+        $pubDesktopDir = Join-Path $env:PUBLIC "Desktop"
+        New-Item -ItemType Directory -Force -Path $pubDesktopDir | Out-Null
+        $shortcutPath = Join-Path $pubDesktopDir "MAREL Servisny disk.url"
+        $shortcutContent = "[InternetShortcut]`r`nURL={{ toolbox_url }}`r`nIconIndex=13`r`nIconFile=%SystemRoot%\System32\SHELL32.dll`r`n"
+        [System.IO.File]::WriteAllText($shortcutPath, $shortcutContent, [System.Text.Encoding]::ASCII)
+        $toolboxShortcutCreated = $true
+    } catch {
+        Write-Warning "Failed to create MAREL Servisny disk shortcut: $_"
+    }
+{% endif %}
+
+    $Stopwatch.Stop()
+    $durationSec = [int][math]::Round($Stopwatch.Elapsed.TotalSeconds)
+
+{% if live_ninite %}
+    Write-Host "[MAREL Live] Hotovo za ${durationSec}s. Nainstalovane: $($installedApps -join ', ')"
+    if ($skippedApps.Count -gt 0) {
+        Write-Warning "[MAREL Live] Preskocene: $($skippedApps -join ', ')"
+    }
+    Send-DeployStatus -State "completed" -Message "MAREL Live/Ninite completed on $env:COMPUTERNAME" -Details @{
+        hostname = $env:COMPUTERNAME
+        os_caption = $osInfo.Caption
+        os_build = $osInfo.BuildNumber
+        apps_requested = $appsRequested
+        installed_apps = $installedApps
+        skipped_apps = $skippedApps
+        toolbox_shortcut_created = $toolboxShortcutCreated
+        bootstrap_duration_seconds = $durationSec
+    }
+} catch {
+    Send-DeployStatus -State "failed" -Message "Live Ninite error: $($_.Exception.Message)"
+    throw
+} finally {
+    Remove-Item -Path $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+{% else %}
+    $disks = @(Get-PhysicalDisk | Select-Object FriendlyName, MediaType, HealthStatus, OperationalStatus, Size)
+
+    Send-DeployStatus -State "install_complete" -Message "Zero-Touch deploy completed on $env:COMPUTERNAME" -Details @{
+        hostname = $env:COMPUTERNAME
+        os_caption = $osInfo.Caption
+        os_build = $osInfo.BuildNumber
+        accounts_configured = $accountsConfigured
+        panther_cleaned = ($cleanedPantherPaths.Count -gt 0)
+        panther_cleaned_paths = $cleanedPantherPaths
+        apps_requested = $appsRequested
+        installed_apps = $installedApps
+        skipped_apps = $skippedApps
+        toolbox_shortcut_created = $toolboxShortcutCreated
+        bootstrap_duration_seconds = $durationSec
+        disks = $disks
+    }
+} catch {
+    Invoke-PantherCredentialCleanup | Out-Null
+    Send-DeployStatus -State "failed" -Message "Bootstrap error: $($_.Exception.Message)"
+    throw
+} finally {
+    Remove-Item -Path $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path "C:\Windows\Temp\marel-bootstrap.ps1" -Force -ErrorAction SilentlyContinue
+}
+{% endif %}

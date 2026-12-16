@@ -1,0 +1,85 @@
+name: Build & Publish Release Assets
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build/publish (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential liblzma-dev mtools genisoimage isolinux binutils curl
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Build Zero-Hardcode iPXE binaries
+        run: |
+          mkdir -p dist
+          git clone --depth 1 https://github.com/ipxe/ipxe.git /tmp/ipxe-src
+          make -C /tmp/ipxe-src/src -j"$(nproc)" \
+            bin-x86_64-efi/ipxe.efi \
+            bin-x86_64-efi/snponly.efi \
+            bin/undionly.kpxe \
+            EMBED="${GITHUB_WORKSPACE}/config/ipxe/embed.ipxe"
+          cp /tmp/ipxe-src/src/bin-x86_64-efi/ipxe.efi dist/ipxe.efi
+          cp /tmp/ipxe-src/src/bin-x86_64-efi/snponly.efi dist/snponly.efi
+          cp /tmp/ipxe-src/src/bin/undionly.kpxe dist/undionly.kpxe
+
+          # Zero-Hardcode verification
+          for f in dist/ipxe.efi dist/snponly.efi dist/undionly.kpxe; do
+            if strings "$f" | grep -qE '192\.168\.0\.'; then
+              echo "ERROR: Hardcoded internal IP found in $f"
+              exit 1
+            fi
+          done
+          strings dist/ipxe.efi | grep -q 'proxydhcp/next-server'
+
+      - name: Download official iPXE wimboot v2.9.0
+        run: |
+          curl -fsSL -o dist/wimboot https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot
+
+      - name: Cross-compile Windows WinPE GUI (marel-gui.exe)
+        run: |
+          cd winpe-gui
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H windowsgui" -o ../dist/marel-gui.exe .
+          cd ../dist
+          sha256sum marel-gui.exe > marel-gui.exe.sha256
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum ipxe.efi snponly.efi undionly.kpxe wimboot marel-gui.exe marel-gui.exe.sha256 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG_NAME="${{ inputs.tag }}"
+          fi
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/* --clobber
+          else
+            gh release create "$TAG_NAME" dist/* --title "MAREL Deploy ${TAG_NAME}" --notes "Automated open-source release binaries (Zero-Hardcode iPXE, wimboot, marel-gui.exe) + SHA256SUMS."
+          fi

@@ -1,0 +1,6 @@
+#!ipxe
+echo [marel-deploy] iPXE chainload (Zero-Hardcode Safe Mode)
+dhcp || exit 1
+isset ${proxydhcp/next-server} && set marel_srv ${proxydhcp/next-server} || set marel_srv ${next-server}
+isset ${marel_srv} || exit 1
+chain --autofree http://${marel_srv}:8085/boot.ipxe?mac=${net0/mac}&platform=${platform}&arch=${buildarch} || exit 1

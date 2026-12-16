@@ -1,0 +1,185 @@
+categories:
+  - id: windows
+    title: "1. Windows (od najnovších)"
+  - id: linux
+    title: "2. Linux (od najnovších)"
+  - id: tools
+    title: "3. IT Tools (servisné nástroje)"
+
+windows:
+  - id: win11-24h2-pro-sk
+    order: 10
+    name: "Windows 11 24H2 Pro (SK, x64)"
+    wim_group: win11-sk
+    candidate_wims:
+      - wim/win11-sk/install.wim
+      - wim/win11-sk/install.esd
+    wim_index: 5
+    edition_match: "Windows 11 Pro"
+    profile_id: cisty-zaklad
+    locale: sk-SK
+    supports_tpm_bypass: true
+    default_tpm_bypass: false
+    source: "Synology NAS (Win11_Slovak_x64_2025_1.iso)"
+
+  - id: win11-24h2-home-sk
+    order: 20
+    name: "Windows 11 24H2 Home (SK, x64)"
+    wim_group: win11-sk
+    candidate_wims:
+      - wim/win11-sk/install.wim
+      - wim/win11-sk/install.esd
+    wim_index: 1
+    edition_match: "Windows 11 Home"
+    profile_id: cisty-zaklad
+    locale: sk-SK
+    supports_tpm_bypass: true
+    default_tpm_bypass: false
+    source: "Synology NAS (Win11_Slovak_x64_2025_1.iso)"
+
+  - id: win11-ltsc-2024
+    order: 30
+    name: "Windows 11 Enterprise LTSC 2024 (SK, x64)"
+    wim_group: win11-ltsc-2024
+    candidate_wims:
+      - wim/win11-ltsc-2024/install.wim
+    wim_index: 1
+    edition_match: "LTSC"
+    profile_id: win11-ltsc-2024
+    locale: sk-SK
+    supports_tpm_bypass: true
+    default_tpm_bypass: false
+    source: "Lokálny ZFS (sk-sk_windows_11_enterprise_ltsc_2024)"
+
+  - id: win10-22h2-pro-sk
+    order: 40
+    name: "Windows 10 22H2 Pro (SK, x64)"
+    wim_group: win10-sk
+    candidate_wims:
+      - wim/win10-sk/install.wim
+      - wim/win10-sk/install.esd
+    wim_index: 5
+    edition_match: "Windows 10 Pro"
+    profile_id: cisty-zaklad
+    locale: sk-SK
+    supports_tpm_bypass: false
+    default_tpm_bypass: false
+    source: "Lokálny Windows obraz (Win11 SK)"
+
+  - id: win10-22h2-home-sk
+    order: 50
+    name: "Windows 10 22H2 Home (SK, x64)"
+    wim_group: win10-sk
+    candidate_wims:
+      - wim/win10-sk/install.wim
+      - wim/win10-sk/install.esd
+    wim_index: 1
+    edition_match: "Windows 10 Home"
+    profile_id: cisty-zaklad
+    locale: sk-SK
+    supports_tpm_bypass: false
+    default_tpm_bypass: false
+    source: "Lokálny Windows obraz (Win11 SK)"
+
+  - id: win10-ltsc-2021
+    order: 60
+    name: "Windows 10 Enterprise LTSC 2021 (SK, x64)"
+    wim_group: win10-ltsc-2021
+    candidate_wims:
+      - wim/win10-ltsc-2021/install.wim
+      - wim/win10-ltsc-2021/install.esd
+    wim_index: 1
+    edition_match: "LTSC"
+    profile_id: cisty-zaklad
+    locale: sk-SK
+    supports_tpm_bypass: false
+    default_tpm_bypass: false
+    source: "Lokálny Windows obraz (chýba ISO)"
+    note: "Po nahratí Windows 10 LTSC ISO cez Web Cockpit alebo do /srv/deploy/dropzone/ importuj cez Správa ISO & Katalógu."
+
+linux:
+  - id: linux-mint-cinnamon
+    order: 10
+    name: "Linux Mint 22.x Cinnamon (x64)"
+    boot_type: casper_iso_url
+    kernel: linux/linux-mint-cinnamon/vmlinuz
+    initrd: linux/linux-mint-cinnamon/initrd.lz
+    iso: linux/linux-mint-cinnamon/live.iso
+    cmdline: "boot=casper ip=dhcp ignore_uuid quiet splash"
+    source: "Internet (mirrors.kernel.org/linuxmint)"
+
+  - id: ubuntu-2404-lts
+    order: 20
+    name: "Ubuntu 24.04 LTS Desktop (x64)"
+    boot_type: casper_iso_url
+    kernel: linux/ubuntu-2404-lts/vmlinuz
+    initrd: linux/ubuntu-2404-lts/initrd
+    iso: linux/ubuntu-2404-lts/live.iso
+    cmdline: "boot=casper ip=dhcp ignore_uuid quiet splash"
+    source: "Internet (releases.ubuntu.com)"
+
+  - id: debian-12-netinst
+    order: 30
+    name: "Debian 12 Netinst (Bookworm, x64)"
+    boot_type: netboot_kernel_initrd
+    kernel: linux/debian-12-netinst/linux
+    initrd: linux/debian-12-netinst/initrd.gz
+    cmdline: "vga=788 --- quiet"
+    source: "Internet (deb.debian.org)"
+
+tools:
+  - id: hirens-bootcd-pe
+    order: 10
+    name: "Hiren's BootCD PE x64"
+    boot_type: wimboot_pe
+    wim: tools/hirens-bootcd-pe/boot.wim
+    bcd: tools/hirens-bootcd-pe/bcd
+    bcd_bios: tools/hirens-bootcd-pe/bcd_bios
+    sdi: tools/hirens-bootcd-pe/boot.sdi
+    source: "Synology NAS (HBCD_PE_x64 (1).iso)"
+
+  - id: systemrescue
+    order: 20
+    name: "SystemRescue x64 (Linux Rescue)"
+    boot_type: archiso_http
+    base_dir: tools/systemrescue
+    kernel: tools/systemrescue/sysresccd/boot/x86_64/vmlinuz
+    initrd: tools/systemrescue/sysresccd/boot/x86_64/sysresccd.img
+    squashfs: tools/systemrescue/sysresccd/x86_64/airootfs.sfs
+    source: "Internet (system-rescue.org)"
+
+  - id: clonezilla-live
+    order: 30
+    name: "Clonezilla Live x64 (Klonovanie diskov)"
+    boot_type: debian_live_fetch
+    kernel: tools/clonezilla-live/vmlinuz
+    initrd: tools/clonezilla-live/initrd.img
+    squashfs: tools/clonezilla-live/filesystem.squashfs
+    cmdline: 'boot=live union=overlay username=user config components quiet noswap dhcp edd=on nomodeset ocs_live_run="ocs-live-general" ocs_live_batch="no" net.ifnames=0'
+    source: "Internet (free.nchc.org.tw / SourceForge)"
+
+  - id: gparted-live
+    order: 40
+    name: "GParted Live x64 (Správa partícií)"
+    boot_type: debian_live_fetch
+    kernel: tools/gparted-live/vmlinuz
+    initrd: tools/gparted-live/initrd.img
+    squashfs: tools/gparted-live/filesystem.squashfs
+    cmdline: "boot=live config components union=overlay username=user noswap noeject dhcp"
+    source: "Internet (free.nchc.org.tw / SourceForge)"
+
+  - id: shredos-nwipe
+    order: 50
+    name: "ShredOS nwipe x64 (Bezpečné mazanie diskov)"
+    boot_type: direct_kernel
+    kernel: tools/shredos-nwipe/shredos
+    cmdline: "console=tty3 loglevel=3"
+    source: "Internet (GitHub PartialVolume/shredos.x86_64)"
+
+  - id: memtest86plus
+    order: 60
+    name: "MemTest86+ (Test RAM UEFI/BIOS)"
+    boot_type: memtest_chain
+    efi: tools/memtest86plus/memtest64.efi
+    bios: tools/memtest86plus/memtest64.bin
+    source: "Internet (GitHub memtest86plus/memtest86plus)"

@@ -1,0 +1,155 @@
+echo [marel-deploy] Reporting deploy_started...
+curl.exe -sS -X POST "{{ webhook_url }}" -H "Content-Type: application/json" -d "{\"mac\":\"{{ norm_mac }}\",\"state\":\"deploy_started\",\"profile\":\"{{ eff_profile }}\",\"message\":\"Deploy pipeline started in WinPE\"}"
+echo.
+{% if tpm_bypass %}
+echo [marel-deploy] Applying Windows 11 hardware bypass flags in WinPE (TPM/SecureBoot/RAM/CPU)...
+reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f >NUL 2>&1
+reg add HKLM\SYSTEM\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f >NUL 2>&1
+reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f >NUL 2>&1
+reg add HKLM\SYSTEM\Setup\LabConfig /v BypassCPUCheck /t REG_DWORD /d 1 /f >NUL 2>&1
+{% endif %}
+set "FAIL_STEP=disk_detection"
+echo [marel-deploy] Detecting internal target disk (protecting USB media)...
+set "TARGET_DISK="
+for %%D in (0 1 2 3) do (
+  if not defined TARGET_DISK (
+    > X:\dp_%%D.txt echo select disk %%D
+    >> X:\dp_%%D.txt echo detail disk
+    diskpart /s X:\dp_%%D.txt > X:\disk_%%D.txt 2>&1
+    if not errorlevel 1 (
+      findstr /I "USB" X:\disk_%%D.txt >NUL 2>&1 || set "TARGET_DISK=%%D"
+    )
+  )
+)
+if not defined TARGET_DISK (
+  echo [marel-deploy] ERROR: No internal non-USB target disk found!
+  goto :fail_step
+)
+echo [marel-deploy] Selected internal disk: Disk %TARGET_DISK%
+
+set "IPXE_PLATFORM={{ clean_plat }}"
+if /I "%IPXE_PLATFORM%"=="efi" (
+  set "FW_MODE=UEFI"
+  goto :fw_detected
+)
+if /I "%IPXE_PLATFORM%"=="pcbios" (
+  set "FW_MODE=BIOS"
+  goto :fw_detected
+)
+wpeutil UpdateBootInfo
+reg query HKLM\System\CurrentControlSet\Control /v PEFirmwareType > X:\fw.txt 2>&1
+findstr /I "0x2" X:\fw.txt >nul
+if errorlevel 1 (
+  set "FW_MODE=BIOS"
+) else (
+  set "FW_MODE=UEFI"
+)
+:fw_detected
+echo [marel-deploy] Firmware mode detected: %FW_MODE% (IPXE_PLATFORM=%IPXE_PLATFORM%)
+
+set "FAIL_STEP=diskpart_partition"
+if "%FW_MODE%"=="UEFI" goto :part_uefi
+:part_bios
+> X:\partition.txt echo select disk %TARGET_DISK%
+>> X:\partition.txt echo online disk noerr
+>> X:\partition.txt echo attributes disk clear readonly noerr
+>> X:\partition.txt echo clean
+>> X:\partition.txt echo convert mbr
+>> X:\partition.txt echo create partition primary size=500
+>> X:\partition.txt echo format quick fs=ntfs label="System"
+>> X:\partition.txt echo active
+>> X:\partition.txt echo assign letter=S
+>> X:\partition.txt echo create partition primary
+>> X:\partition.txt echo format quick fs=ntfs label="Windows"
+>> X:\partition.txt echo assign letter=W
+goto :part_run
+:part_uefi
+> X:\partition.txt echo select disk %TARGET_DISK%
+>> X:\partition.txt echo online disk noerr
+>> X:\partition.txt echo attributes disk clear readonly noerr
+>> X:\partition.txt echo clean
+>> X:\partition.txt echo convert gpt
+>> X:\partition.txt echo create partition efi size=260
+>> X:\partition.txt echo format quick fs=fat32 label="System"
+>> X:\partition.txt echo assign letter=S
+>> X:\partition.txt echo create partition msr size=16
+>> X:\partition.txt echo create partition primary
+>> X:\partition.txt echo format quick fs=ntfs label="Windows"
+>> X:\partition.txt echo assign letter=W
+:part_run
+diskpart /s X:\partition.txt
+if %ERRORLEVEL% neq 0 goto :fail_step
+
+set "FAIL_STEP=download_wim"
+mkdir W:\_marel_tmp
+mkdir W:\_marel_tmp\scratch
+echo [marel-deploy] Downloading {{ wim_url }} ...
+curl.exe -fL --retry 3 --connect-timeout 15 -o W:\_marel_tmp\{{ image_filename }} "{{ wim_url }}"
+if %ERRORLEVEL% neq 0 goto :fail_step
+
+set "FAIL_STEP=dism_apply_image"
+echo [marel-deploy] Applying {{ image_filename }} index {{ wim_index }} to W:\ ...
+dism.exe /Apply-Image /ImageFile:W:\_marel_tmp\{{ image_filename }} /Index:{{ wim_index }} /ApplyDir:W:\ /ScratchDir:W:\_marel_tmp\scratch
+if %ERRORLEVEL% neq 0 goto :fail_step
+del /f /q W:\_marel_tmp\{{ image_filename }}
+
+set "FAIL_STEP=inject_drivers"
+mkdir W:\_marel_tmp\drivers
+mkdir W:\Windows\Temp
+echo [marel-deploy] Checking optional offline drivers at {{ drivers_url }} ...
+curl.exe -fsI --connect-timeout 10 "{{ drivers_url }}" >NUL 2>&1
+if %ERRORLEVEL% neq 0 (
+  echo [marel-deploy] Info: offline-drivers.tar not found on server; skipping offline driver injection.
+  goto :after_drivers
+)
+echo [marel-deploy] Downloading offline drivers from {{ drivers_url }} ...
+curl.exe -fL --retry 3 -o W:\_marel_tmp\offline-drivers.tar "{{ drivers_url }}"
+if %ERRORLEVEL% neq 0 goto :fail_step
+W:\Windows\System32\tar.exe -xf W:\_marel_tmp\offline-drivers.tar -C W:\_marel_tmp\drivers
+if %ERRORLEVEL% neq 0 goto :fail_step
+regsvr32.exe /s X:\Windows\System32\actxprxy.dll
+regsvr32.exe /s X:\Windows\System32\ole32.dll
+regsvr32.exe /s X:\Windows\System32\oleaut32.dll
+regsvr32.exe /s X:\Windows\System32\Dism\DismCorePS.dll
+dism.exe /Image:W:\ /ScratchDir:W:\_marel_tmp\scratch /LogPath:W:\Windows\Temp\marel-dism-drivers.log /Add-Driver /Driver:W:\_marel_tmp\drivers /Recurse /ForceUnsigned
+if %ERRORLEVEL% neq 0 goto :fail_step
+:after_drivers
+
+{% if tpm_bypass %}
+echo [marel-deploy] Persisting LabConfig hardware bypass flags into offline Windows registry...
+reg load HKLM\OFFLINE_SYS W:\Windows\System32\config\SYSTEM >NUL 2>&1
+if not errorlevel 1 (
+  reg add HKLM\OFFLINE_SYS\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f >NUL 2>&1
+  reg add HKLM\OFFLINE_SYS\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f >NUL 2>&1
+  reg add HKLM\OFFLINE_SYS\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f >NUL 2>&1
+  reg add HKLM\OFFLINE_SYS\Setup\LabConfig /v BypassCPUCheck /t REG_DWORD /d 1 /f >NUL 2>&1
+  reg unload HKLM\OFFLINE_SYS >NUL 2>&1
+)
+
+{% endif %}
+set "FAIL_STEP=fetch_unattend"
+mkdir W:\Windows\Panther
+echo [marel-deploy] Downloading unattend.xml from {{ unattend_url }} ...
+curl.exe -fsS --retry 3 -o W:\Windows\Panther\unattend.xml "{{ unattend_url }}"
+if %ERRORLEVEL% neq 0 goto :fail_step
+
+set "FAIL_STEP=bcdboot"
+echo [marel-deploy] Configuring bootloader (%FW_MODE%)...
+bcdboot.exe W:\Windows /s S: /f %FW_MODE%
+if %ERRORLEVEL% neq 0 goto :fail_step
+
+rmdir /s /q W:\_marel_tmp
+echo [marel-deploy] Image applied cleanly. Reporting image_applied (disabling auto_boot)...
+curl.exe -sS -X POST "{{ webhook_url }}" -H "Content-Type: application/json" -d "{\"mac\":\"{{ norm_mac }}\",\"state\":\"image_applied\",\"profile\":\"{{ eff_profile }}\",\"message\":\"Image applied and bootloader configured\"}"
+echo.
+echo [marel-deploy] Rebooting into Windows Setup in 3s...
+ping -n 4 127.0.0.1 >NUL
+wpeutil reboot
+goto :eof
+
+:fail_step
+set "LAST_RC=%ERRORLEVEL%"
+echo [marel-deploy] FATAL: Step %FAIL_STEP% failed (rc=%LAST_RC%)!
+curl.exe -sS -X POST "{{ webhook_url }}" -H "Content-Type: application/json" -d "{\"mac\":\"{{ norm_mac }}\",\"state\":\"failed\",\"profile\":\"{{ eff_profile }}\",\"message\":\"WinPE deploy failed at step: %FAIL_STEP% (rc=%LAST_RC%)\"}"
+echo.
+cmd /k

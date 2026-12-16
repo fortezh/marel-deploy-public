@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MAREL Deploy Cockpit</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot" id="healthDot"></span>
+        <div>
+          <h1>MAREL Deploy Cockpit</h1>
+          <p class="subtitle" id="healthSummary">Načítavam stav servera...</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <nav class="tab-bar" role="tablist" aria-label="Hlavné sekcie">
+          <button type="button" class="tab-btn active" id="tabDeployBtn" data-tab="deploy">1. Nasadenie &amp; Nástroje</button>
+          <button type="button" class="tab-btn" id="tabManageBtn" data-tab="manage">2. Správa ISO &amp; Katalógu</button>
+        </nav>
+        <span class="pill pill-safe" title="Neregistrované MAC dostávajú localboot (10s)">Default LAN Safe Mode</span>
+        <span class="pill pill-cache" id="winpeStatusPill">WinPE: —</span>
+        <span class="pill pill-cache" id="cacheSummary">Cache: —</span>
+        <button type="button" class="btn btn-secondary" id="refreshAllBtn">Obnoviť</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="alertBanner" class="alert hidden" role="alert"></div>
+
+    <div id="deployTabPanel">
+    <div class="grid-layout">
+      <!-- Left / Top: Smart MAC Picker & Clients -->
+      <section class="card card-clients">
+        <div class="card-header">
+          <h2>1. Klienti &amp; Cieľová MAC</h2>
+          <span class="muted" id="clientsCount">0 klientov</span>
+        </div>
+
+        <div class="network-picker">
+          <div class="form-row">
+            <label for="deviceSearchInput">Vyhľadať zariadenie v sieti (názov, IP, výrobca, MAC)</label>
+            <div class="input-group">
+              <input type="text" id="deviceSearchInput" placeholder="napr. Dell, Lenovo, QEMU, 10.0.0..." autocomplete="off">
+              <button type="button" class="btn btn-secondary" id="refreshNetworkBtn">Obnoviť sieť</button>
+            </div>
+          </div>
+          <div class="picker-meta">
+            <span class="muted" id="networkDevicesCount">Načítavam lokálne zariadenia...</span>
+          </div>
+          <div class="network-list" id="networkDevicesList">
+            <p class="muted">Skenujem ARP / PXE / históriu...</p>
+          </div>
+        </div>
+
+        <div class="form-row manual-mac-row">
+          <label for="macInput">MAC adresa cieľového PC / VM (alebo ručný vstup)</label>
+          <div class="input-group">
+            <input type="text" id="macInput" placeholder="napr. bc:24:11:39:9e:01" autocomplete="off">
+            <button type="button" class="btn btn-secondary" id="newClientBtn">Nová MAC</button>
+          </div>
+        </div>
+
+        <div id="infraWarningBanner" class="infra-warning hidden">
+          <strong>[Infraštruktúra]</strong> Vybrané zariadenie je brána alebo samotný deploy server. Deštruktívny režim <code>deploy</code> je zablokovaný!
+        </div>
+
+        <div class="queue-subhead">
+          <span>Aktívna fronta a história</span>
+        </div>
+        <div class="clients-list" id="clientsList">
+          <p class="muted">Načítavam klientov...</p>
+        </div>
+      </section>
+
+      <!-- Main Builder -->
+      <section class="card card-builder">
+        <div class="card-header">
+          <h2>2. Konfigurácia nasadenia</h2>
+          <span class="muted" id="selectedMacBadge">Vyber alebo zadaj MAC</span>
+        </div>
+
+        <form id="jobForm" autocomplete="off" novalidate>
+          <!-- OS Selection -->
+          <div class="subsection">
+            <h3>Operačný systém / Nástroj</h3>
+            <div id="osCatalogContainer" class="os-groups">
+              <p class="muted">Načítavam katalóg OS...</p>
+            </div>
+            <label class="checkbox-row bypass-row" id="tpmBypassRow">
+              <input type="checkbox" id="tpmBypassInput">
+              <span><strong>Bypass TPM 2.0 / CPU / 4 GB RAM / Secure Boot</strong> (Windows 11 pre staršie PC bez TPM)</span>
+            </label>
+          </div>
+
+          <!-- Hostname & Accounts -->
+          <div class="subsection" id="windowsAccountsSection">
+            <div class="section-title-row">
+              <h3>Používatelia &amp; Hostname</h3>
+              <button type="button" class="btn btn-small btn-secondary" id="addAccountBtn">+ Pridať účet</button>
+            </div>
+            <div class="form-row">
+              <label for="hostnameInput">Hostname počítača (voliteľné, max 15 znakov ASCII)</label>
+              <input type="text" id="hostnameInput" maxlength="15" placeholder="Ponechať prázdne = PC-XXXXXX">
+            </div>
+            <div id="accountsContainer" class="accounts-list"></div>
+            <p class="hint">
+              Bezpečnostná poistka: Heslá sa po prijatí <code>install_complete</code> alebo zrušení úlohy
+              automaticky a nenávratne zmažú zo SQLite a zo súborov v <code>C:\Windows\Panther\</code>.
+            </p>
+          </div>
+
+          <!-- Apps & Presets -->
+          <div class="subsection" id="windowsAppsSection">
+            <div class="section-title-row">
+              <h3>Aplikácie &amp; Presety</h3>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="allowWingetInput">
+                <span>Povoliť dotiahnutie cez WinGet (online fallback)</span>
+              </label>
+            </div>
+            <div id="presetsContainer" class="presets-bar"></div>
+            <div id="appsContainer" class="apps-categories"></div>
+            <label class="checkbox-row toolbox-shortcut-row">
+              <input type="checkbox" id="createToolboxShortcutInput">
+              <span>Vytvoriť na ploche odkaz <strong>„MAREL Servisný disk“</strong> (<code id="toolboxShortcutUrlHint">:8086/toolbox/</code>)</span>
+            </label>
+          </div>
+
+          <!-- Mode & Submit -->
+          <div class="subsection submit-box">
+            <div class="mode-grid" id="windowsModeGrid">
+              <label class="mode-card">
+                <input type="radio" name="deployMode" value="winpe_test" checked>
+                <div>
+                  <strong>WinPE Diagnostika (winpe_test)</strong>
+                  <span class="muted">Bezpečný boot bez zápisu na disk</span>
+                </div>
+              </label>
+              <label class="mode-card mode-danger" id="deployModeCard">
+                <input type="radio" name="deployMode" id="deployModeRadio" value="deploy">
+                <div>
+                  <strong>Čistá inštalácia (deploy)</strong>
+                  <span class="muted">Zmaže cieľový interný disk a nainštaluje OS</span>
+                </div>
+              </label>
+            </div>
+            <div id="bootItemInfoBox" class="boot-item-info hidden">
+              <strong>Jednorazový sieťový štart (<code>mode="boot_item"</code>, <code>auto_boot=true</code>)</strong>
+              <span class="muted">Pri najbližšom PXE štarte sa priamo spustí vybraný Linux alebo IT nástroj bez prepisu disku a <code>auto_boot</code> sa automaticky vypne.</span>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="autoBootInput" checked>
+              <span>Povoliť okamžitý <code>auto_boot</code> pri ďalšom PXE štarte (automaticky sa vypne po štarte / dokončení)</span>
+            </label>
+            <div class="form-row">
+              <label for="notesInput">Poznámka k úlohe (voliteľné)</label>
+              <input type="text" id="notesInput" placeholder="napr. Zákazník Novák - výmena SSD">
+            </div>
+            <div class="submit-actions">
+              <button type="button" class="btn btn-ninite" id="createLiveBundleBtn">Nainštalovať na bežiace PC (Ninite režim)</button>
+              <button type="submit" class="btn btn-primary" id="submitJobBtn">Uložiť úlohu do fronty</button>
+            </div>
+          </div>
+        </form>
+
+        <!-- MAREL Live / Ninite panel -->
+        <div id="liveBundlePanel" class="live-panel">
+          <div class="section-title-row">
+            <h3>MAREL Live / Ninite režim (Hromadná inštalácia bez PXE)</h3>
+            <span class="muted">Platnosť PIN kódu: 2 hodiny</span>
+          </div>
+          <div id="liveActiveBox" class="live-active-box hidden">
+            <div class="live-active-head">
+              <div>
+                <div class="muted">MAREL Live / Ninite balík pripravený</div>
+                <div class="live-pin-row">
+                  <span>PIN:</span>
+                  <strong id="livePinDisplay" class="live-pin-badge">----</strong>
+                  <span class="muted" id="livePinExpiry"></span>
+                </div>
+              </div>
+              <a id="downloadLiveCmdLink" class="btn btn-primary btn-small" href="#" download>Stiahnuť a spustiť balík (.cmd)</a>
+            </div>
+            <div class="form-row" style="margin-top:8px;">
+              <label for="liveRunCommandInput">Príkaz pre Win + R na cieľovom PC (vyžiada si práva správcu cez UAC):</label>
+              <div class="input-group">
+                <input type="text" id="liveRunCommandInput" class="mono" readonly>
+                <button type="button" class="btn btn-secondary" id="copyLiveCmdBtn">Kopírovať príkaz</button>
+              </div>
+            </div>
+          </div>
+          <div id="liveBundlesList" class="manage-list" style="margin-top:10px;">
+            <p class="muted">Zatiaľ neboli vytvorené žiadne Live / Ninite balíky.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Events -->
+      <section class="card card-events">
+        <div class="card-header">
+          <h2>3. Posledné udalosti</h2>
+          <span class="muted" id="eventsCount">0 udalostí</span>
+        </div>
+        <div id="eventsList" class="events-list">
+          <p class="muted">Načítavam udalosti...</p>
+        </div>
+      </section>
+    </div>
+    </div>
+
+    <!-- Tab 2: Správa ISO & Katalógu -->
+    <div id="manageTabPanel" class="hidden">
+      <div class="manage-stack">
+        <!-- Sekcia A: Nahrávanie & Import ISO -->
+        <section class="card">
+          <div class="card-header">
+            <h2>1. Nahrávanie &amp; Import ISO (Chunked 16 MB + Dropzone)</h2>
+            <span class="muted" id="dropzoneDiskInfo">Voľné miesto: —</span>
+          </div>
+          <p class="hint" id="winpeManageStatusText" style="margin-top:0; margin-bottom:12px;">
+            Stav WinPE zavádzača: kontrolujem...
+          </p>
+          <div class="upload-box">
+            <div class="upload-controls">
+              <input type="file" id="isoFileInput" accept=".iso">
+              <button type="button" class="btn btn-primary" id="uploadIsoBtn">Nahrať ISO (16 MB bloky)</button>
+            </div>
+            <div id="isoUploadProgressWrap" class="progress-wrap hidden">
+              <div class="progress-track"><div class="progress-fill" id="isoUploadProgressBar"></div></div>
+              <div class="progress-meta" id="isoUploadProgressText">0 %</div>
+            </div>
+          </div>
+
+          <div class="subsection" style="margin-top: 14px;">
+            <div class="section-title-row">
+              <h3>Dropzone (<code>/srv/deploy/dropzone/</code>)</h3>
+              <button type="button" class="btn btn-small btn-secondary" id="refreshDropzoneBtn">Obnoviť Dropzone</button>
+            </div>
+            <div id="dropzoneList" class="manage-list">
+              <p class="muted">Načítavam Dropzone...</p>
+            </div>
+          </div>
+
+          <div id="isoWizardBox" class="wizard-box hidden">
+            <div class="section-title-row">
+              <h3 id="isoWizardTitle">Sprievodca importom ISO</h3>
+              <button type="button" class="btn btn-small btn-secondary" id="closeWizardBtn">Zavrieť</button>
+            </div>
+            <div id="isoWizardBody"></div>
+          </div>
+
+          <div id="isoTaskStatusBox" class="wizard-box hidden">
+            <h3>Priebeh extrakcie &amp; importu</h3>
+            <div class="progress-track"><div class="progress-fill" id="isoTaskBar"></div></div>
+            <p class="muted" id="isoTaskMsg" style="margin-top:6px;">Čakám...</p>
+          </div>
+        </section>
+
+        <!-- Sekcia B: Správa OS & IT Nástrojov -->
+        <section class="card">
+          <div class="card-header">
+            <h2>2. Správa OS &amp; IT Nástrojov (SQLite Katalóg)</h2>
+            <span class="muted">Zmeny sa okamžite premietnu do Web Cockpitu, iPXE aj WinPE GUI</span>
+          </div>
+          <div id="manageOsContainer" class="manage-os-groups">
+            <p class="muted">Načítavam katalóg OS...</p>
+          </div>
+        </section>
+
+        <!-- Sekcia C: Správa Aplikácií, Vzdialenej podpory & Presetov -->
+        <section class="card">
+          <div class="card-header">
+            <h2>3. Správa Aplikácií, Vzdialenej podpory &amp; Presetov</h2>
+            <span class="muted" id="manageAppsCount">0 aplikácií</span>
+          </div>
+
+          <div class="manage-two-col">
+            <div>
+              <h3>Pridať vlastnú aplikáciu (.msi / .exe / .zip alebo WinGet)</h3>
+              <form id="addAppForm" class="subform" autocomplete="off">
+                <div class="form-row">
+                  <label for="newAppName">Názov aplikácie</label>
+                  <input type="text" id="newAppName" placeholder="napr. Firemný VPN Klient" required>
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label for="newAppId">Slug ID (voliteľné)</label>
+                    <input type="text" id="newAppId" placeholder="auto z názvu">
+                  </div>
+                  <div class="form-row">
+                    <label for="newAppCat">Kategória</label>
+                    <select id="newAppCat">
+                      <option value="browsers">Prehliadače</option>
+                      <option value="office">Kancelária, PDF &amp; Skenovanie</option>
+                      <option value="media_utils">Médiá &amp; Utility</option>
+                      <option value="remote">Sieť &amp; Vzdialený prístup</option>
+                      <option value="security">Bezpečnosť</option>
+                      <option value="graphics_media">Grafika &amp; Médiá</option>
+                      <option value="dev_admin">Vývoj &amp; Správa</option>
+                      <option value="service_runtime" selected>Systém, Diagnostika &amp; Runtime</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label for="newAppSilentArgs">Tiché parametre (silent_args)</label>
+                    <input type="text" id="newAppSilentArgs" placeholder="/qn /norestart alebo /S">
+                  </div>
+                  <div class="form-row">
+                    <label for="newAppWingetId">WinGet ID (ak bez súboru)</label>
+                    <input type="text" id="newAppWingetId" placeholder="napr. WireGuard.WireGuard">
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label for="newAppFile">Inštalátor (.msi / .exe / .zip — voliteľné)</label>
+                  <input type="file" id="newAppFile" accept=".msi,.exe,.zip">
+                </div>
+                <button type="submit" class="btn btn-primary btn-small">Pridať aplikáciu do katalógu</button>
+              </form>
+            </div>
+
+            <div>
+              <h3>Vizuálny editor Presetov</h3>
+              <form id="presetForm" class="subform" autocomplete="off">
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label for="presetIdInput">Preset ID (prázdne = nový)</label>
+                    <input type="text" id="presetIdInput" placeholder="napr. ucetnictvo">
+                  </div>
+                  <div class="form-row">
+                    <label for="presetNameInput">Názov presetu</label>
+                    <input type="text" id="presetNameInput" placeholder="Účtovníctvo" required>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label for="presetDescInput">Popis</label>
+                  <input type="text" id="presetDescInput" placeholder="Popis balíka aplikácií">
+                </div>
+                <div class="form-row">
+                  <label>Vybrané aplikácie v presete:</label>
+                  <div id="presetAppsPicker" class="preset-apps-picker"></div>
+                </div>
+                <div class="input-group">
+                  <button type="submit" class="btn btn-primary btn-small">Uložiť preset</button>
+                  <button type="button" class="btn btn-secondary btn-small" id="resetPresetFormBtn">Nový preset</button>
+                </div>
+              </form>
+              <div id="managePresetsList" class="manage-list" style="margin-top:10px;"></div>
+            </div>
+          </div>
+
+          <div class="manage-two-col" style="margin-top: 16px;">
+            <div class="subform">
+              <h3>RustDesk vlastná konfigurácia (<code>rustdesk-config.toml</code>)</h3>
+              <p class="muted" id="rustdeskStatusText">Kontrolujem stav...</p>
+              <p class="hint" style="margin:6px 0 8px;">
+                Predvolená konfigurácia nie je pribalená. Ak máš vlastný RustDesk server (<code>hbbs</code>/<code>hbbr</code>),
+                skopíruj <code>%APPDATA%\RustDesk\config\RustDesk2.toml</code> z nastaveného klienta (alebo vytvor TOML s
+                <code>rendezvous_server</code> a <code>key</code>) a nahraj ho sem.
+              </p>
+              <div class="input-group" style="margin-top:10px;">
+                <input type="file" id="rustdeskFileInput" accept=".toml,.txt">
+                <button type="button" class="btn btn-small btn-secondary" id="uploadRustdeskBtn">Nahrať TOML</button>
+                <button type="button" class="btn btn-small btn-danger" id="deleteRustdeskBtn">Zmazať</button>
+              </div>
+            </div>
+
+            <div class="subform">
+              <h3>TeamViewer Host (Vlastná platená licencia)</h3>
+              <p class="muted" id="tvHostStatusText">Kontrolujem stav...</p>
+              <p class="hint" style="margin:6px 0 8px;">
+                Žiadne ID ani MSI nie sú predvyplnené. Získaj vlastné <code>CUSTOMCONFIGID</code> a <code>ASSIGNMENTID</code>
+                v TeamViewer Management Console (<em>Design &amp; Deploy</em>) a nahraj vlastný <code>TeamViewer_Host.msi</code>.
+              </p>
+              <form id="tvHostForm" autocomplete="off" style="margin-top:10px;">
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label for="tvCustomConfigIdInput">CUSTOMCONFIGID</label>
+                    <input type="password" id="tvCustomConfigIdInput" placeholder="Zadaj vlastné CUSTOMCONFIGID (prázdne = zachovať)" autocomplete="off">
+                  </div>
+                  <div class="form-row">
+                    <label for="tvAssignmentIdInput">ASSIGNMENTID</label>
+                    <input type="password" id="tvAssignmentIdInput" placeholder="Zadaj vlastné Easy Access Assignment ID" autocomplete="off">
+                  </div>
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label for="tvAliasTemplateInput">Šablóna názvu zariadenia</label>
+                    <input type="text" id="tvAliasTemplateInput" value="%COMPUTERNAME%" placeholder="%COMPUTERNAME%">
+                  </div>
+                  <div class="form-row">
+                    <label for="tvMsiFileInput">Inštalátor <code>TeamViewer_Host.msi</code></label>
+                    <input type="file" id="tvMsiFileInput" accept=".msi">
+                  </div>
+                </div>
+                <div class="input-group">
+                  <button type="submit" class="btn btn-primary btn-small" id="saveTvHostBtn">Uložiť konfiguráciu</button>
+                  <button type="button" class="btn btn-danger btn-small" id="deleteTvHostBtn">Odstrániť</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="subsection" style="margin-top: 16px;">
+            <h3>Zoznam aplikácií v katalógu</h3>
+            <div id="manageAppsList" class="manage-list"></div>
+          </div>
+        </section>
+
+        <!-- Sekcia D: MAREL Servisný disk (/srv/deploy/toolbox/) -->
+        <section class="card">
+          <div class="card-header">
+            <h2>4. MAREL Servisný disk (Univerzálne USB po sieti)</h2>
+            <a id="toolboxDirLink" href="#" target="_blank" rel="noopener" class="badge badge-cache mono">:8086/toolbox/</a>
+          </div>
+          <p class="muted" style="margin-top:0;">
+            Bezheslový prístup cez HTTP autoindex (1 Gbps LAN) pre portable nástroje, ovládače a servisné skripty uložené priamo na ZFS v <code>/srv/deploy/toolbox/</code>.
+          </p>
+          <div class="upload-box">
+            <div class="upload-controls">
+              <input type="file" id="toolboxFileInput">
+              <button type="button" class="btn btn-primary btn-small" id="uploadToolboxBtn">Nahrať súbor na servisný disk</button>
+              <button type="button" class="btn btn-secondary btn-small" id="refreshToolboxBtn">Obnoviť zoznam</button>
+            </div>
+          </div>
+          <div id="toolboxFilesList" class="manage-list" style="margin-top:12px;">
+            <p class="muted">Načítavam súbory servisného disku...</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="confirmDeployDialog" class="modal">
+    <div class="modal-body">
+      <h3>Potvrdiť deštruktívne nasadenie OS?</h3>
+      <p id="confirmDeployText"></p>
+      <p class="warning-text">Pozor: Režim <code>deploy</code> vymaže interný disk cieľového počítača!</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="cancelConfirmBtn">Zrušiť</button>
+        <button type="button" class="btn btn-danger" id="proceedConfirmBtn">Potvrdiť a uložiť DEPLOY</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

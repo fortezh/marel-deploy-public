@@ -1,0 +1,26 @@
+[Unit]
+Description=MAREL Deploy FastAPI Control Plane (:8085)
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mareldeploy
+Group=mareldeploy
+SupplementaryGroups=systemd-journal
+WorkingDirectory=/opt/marel-deploy
+EnvironmentFile=-/etc/marel-deploy/.env
+EnvironmentFile=-/etc/marel-deploy/secrets.env
+ExecStart=/opt/marel-deploy/.venv/bin/uvicorn marel_deploy.app:create_app --factory --host 0.0.0.0 --port 8085
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/marel-deploy /srv/deploy
+
+[Install]
+WantedBy=multi-user.target

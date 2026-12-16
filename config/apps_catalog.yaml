@@ -1,0 +1,530 @@
+version: 1
+
+categories:
+  - id: browsers
+    name: "Prehliadače"
+  - id: office
+    name: "Kancelária, PDF & Skenovanie"
+  - id: media_utils
+    name: "Médiá & Utility"
+  - id: remote
+    name: "Sieť & Vzdialený prístup"
+  - id: security
+    name: "Bezpečnosť"
+  - id: graphics_media
+    name: "Grafika & Médiá"
+  - id: dev_admin
+    name: "Vývoj & Správa"
+  - id: service_runtime
+    name: "Systém, Diagnostika & Runtime"
+
+presets:
+  - id: cisty-os
+    name: "Čistý OS"
+    description: "Iba čistý operačný systém bez dodatočných aplikácií"
+    apps: []
+  - id: zaklad
+    name: "Základ"
+    description: "Základný balík pre bežného používateľa (7-Zip, Firefox, PDF, VLC, runtime)"
+    apps:
+      - 7zip
+      - firefox
+      - sumatrapdf
+      - vlc
+      - vcredist-aio
+      - dotnet-desktop-8
+  - id: kancelaria
+    name: "Kancelária"
+    description: "Plná kancelárska výbava (prehliadače, LibreOffice, PDF24, Thunderbird, NAPS2, runtime)"
+    apps:
+      - 7zip
+      - chrome
+      - firefox
+      - libreoffice
+      - sumatrapdf
+      - pdf24
+      - thunderbird
+      - naps2
+      - vlc
+      - vcredist-aio
+      - dotnet-desktop-8
+  - id: servis-pc
+    name: "Servis PC"
+    description: "Servisná a diagnostická výbava (RustDesk, SMART, HWiNFO, WizTree, Everything, Sysinternals)"
+    apps:
+      - 7zip
+      - firefox
+      - notepadplusplus
+      - rustdesk
+      - crystaldiskinfo
+      - hwinfo64
+      - wiztree
+      - everything
+      - sysinternals-core
+      - vcredist-aio
+      - dotnet-desktop-8
+
+apps:
+  # --- Prehliadače ---
+  - id: chrome
+    name: "Google Chrome (Enterprise x64)"
+    category: browsers
+    default_presets: [kancelaria]
+    install_source: local_cache
+    installer_type: msi
+    silent_args: "/qn /norestart"
+    winget_id: Google.Chrome
+    download_url: "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
+    filename: "googlechromestandaloneenterprise64.msi"
+    core: true
+
+  - id: firefox
+    name: "Mozilla Firefox (SK, x64)"
+    category: browsers
+    default_presets: [zaklad, kancelaria, servis-pc]
+    install_source: local_cache
+    installer_type: msi
+    silent_args: "/qn /norestart"
+    winget_id: Mozilla.Firefox
+    download_url: "https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=sk"
+    filename: "firefox-latest-sk-x64.msi"
+    core: true
+
+  # --- Kancelária, PDF & Skenovanie ---
+  - id: libreoffice
+    name: "LibreOffice (SK/Multi, x64)"
+    category: office
+    default_presets: [kancelaria]
+    install_source: local_cache
+    installer_type: msi
+    silent_args: "UI_LANGS=sk_SK REBOOTYESNO=No /qn /norestart"
+    winget_id: TheDocumentFoundation.LibreOffice
+    resolver: libreoffice_latest
+    filename: "LibreOffice_latest_Win_x86-64.msi"
+    core: false
+
+  - id: sumatrapdf
+    name: "SumatraPDF (ľahká čítačka PDF)"
+    category: office
+    default_presets: [zaklad, kancelaria]
+    install_source: local_cache
+    installer_type: exe
+    silent_args: "-s -all-users"
+    winget_id: SumatraPDF.SumatraPDF
+    download_url: "https://www.sumatrapdfreader.org/dl/rel/3.5.2/SumatraPDF-3.5.2-64-install.exe"
+    filename: "SumatraPDF-3.5.2-64-install.exe"
+    core: true
+
+  - id: pdf24
+    name: "PDF24 Creator (PDF tlač & úprava)"
+    category: office
+    default_presets: [kancelaria]
+    install_source: local_cache
+    installer_type: msi
+    silent_args: "AUTOUPDATE=No DESKTOPICON=No FAXPRINTER=No /qn /norestart"
+    winget_id: geeksoftwareGmbH.PDF24Creator
+    resolver: pdf24_latest
+    filename: "pdf24-creator-x64.msi"
+    core: false
+
+  - id: thunderbird
+    name: "Mozilla Thunderbird (SK, x64)"
+    category: office
+    default_presets: [kancelaria]
+    install_source: local_cache
+    installer_type: msi
+    silent_args: "/qn /norestart"
+    winget_id: Mozilla.Thunderbird
+    download_url: "https://download.mozilla.org/?product=thunderbird-msi-latest-ssl&os=win64&lang=sk"
+    filename: "thunderbird-latest-sk-x64.msi"
+    core: true
+
+  - id: naps2
+    name: "NAPS2 (univerzálny WIA/TWAIN/eSCL skener)"
+    category: office
+    default_presets: [kancelaria]
+    install_source: local_cache
+    installer_type: msi
+    silent_args: "/qn /norestart"
+    winget_id: Cyanfish.NAPS2
+    github_repo: cyanfish/naps2
+    asset_regex: "naps2-.*-win-x64\\.msi$"
+    filename: "naps2-win-x64.msi"
+    core: true
+
+  - id: ms-office-odt
+    name: "Microsoft Office (ODT — SK: Word, Excel, PowerPoint, Outlook)"
+    category: office
+    default_presets: []
+    install_source: odt
+    installer_type: odt
+    silent_args: "/configure configuration-sk.xml"
+    winget_id: ""
+    filename: "setup.exe"
+    core: true
+
+  # --- Médiá & Utility ---
+  - id: vlc
+    name: "VLC Media Player (x64)"
+    category: media_utils
+    default_presets: [zaklad, kancelaria]
+    install_source: local_cache
+    installer_type: exe
+    silent_args: "/L=1051 /S"
+    winget_id: VideoLAN.VLC
+    resolver: vlc_latest
+    filename: "vlc-win64.exe"
+    core: true
+
+  - id: 7zip
+    name: "7-Zip (x64)"
+    category: media_utils
+    default_presets: [zaklad, kancelaria, servis-pc]
+    install_source: local_cache
+    installer_type: msi
+    silent_args: "/qn /norestart"
+    winget_id: 7zip.7zip
+    download_url: "https://www.7-zip.org/a/7z2409-x64.msi"
+    filename: "7z2409-x64.msi"
+    core: true
+
+  - id: notepadplusplus
+    name: "Notepad++ (x64)"
+    category: media_utils
+    default_presets: [servis-pc]
+    install_source: local_cache
+    installer_type: exe
+    silent_args: "/S"
+    winget_id: Notepad++.Notepad++
+    github_repo: notepad-plus-plus/notepad-plus-plus
+    asset_regex: "npp\\..*\\.Installer\\.x64\\.exe$"
+    filename: "npp-installer-x64.exe"
+    core: true
+
+  - id: sharex
+    name: "ShareX (snímky obrazovky)"
+    category: media_utils
+    default_presets: []
+    install_source: local_cache
+    installer_type: exe
+    silent_args: "/VERYSILENT /NORESTART"
+    winget_id: ShareX.ShareX
+    github_repo: ShareX/ShareX
+    asset_regex: "ShareX-.*-setup(-x64)?\\.exe$"
+    filename: "ShareX-setup.exe"
+    core: false
+
+  - id: keepassxc
+    name: "KeePassXC (správca hesiel)"
+    category: media_utils
+    default_presets: []
+    install_source: local_cache
+    installer_type: msi
+    silent_args: "/qn /norestart"
+    winget_id: KeePassXCTeam.KeePassXC
+    github_repo: keepassxreboot/keepassxc
+    asset_regex: "KeePassXC-.*-(Win64|x64)\\.msi$"
+    filename: "KeePassXC-Win64.msi"
+    core: true
+
+  # --- Vzdialená podpora ---
+  - id: rustdesk
+    name: "RustDesk (vzdialená podpora + vlastný relay config)"
+    category: remote
+    default_presets: [servis-pc]
+    install_source: local_cache
+    installer_type: exe
+    silent_args: "--silent-install"
+    winget_id: RustDesk.RustDesk
+    github_repo: rustdesk/rustdesk
+    asset_regex: "rustdesk-.*-x86_64\\.(msi|exe)$"
+    filename: "rustdesk-x86_64.exe"
+    supports_custom_config: true
+    core: true
+
+  - id: teamviewer-qs
+    name: "TeamViewer QuickSupport (voliteľný)"
+    category: remote
+    default_presets: []
+    install_source: local_cache
+    installer_type: portable_exe
+    silent_args: ""
+    winget_id: TeamViewer.TeamViewer.QuickSupport
+    download_url: "https://download.teamviewer.com/download/TeamViewerQS_x64.exe"
+    filename: "TeamViewerQS_x64.exe"
+    core: false
+
+  # --- Diagnostika, Servis & Runtime ---
+  - id: vcredist-aio
+    name: "Visual C++ All-in-One Redistributable (x86/x64)"
+    category: service_runtime
+    default_presets: [zaklad, kancelaria, servis-pc]
+    install_source: local_cache
+    installer_type: zip
+    silent_args: "/y"
+    post_extract_cmd: "install_all.bat /y"
+    extract_dir: "C:\\Windows\\Temp\\marel-vcredist"
+    winget_id: Microsoft.VCRedist.2015+.x64
+    github_repo: abbodi1406/vcredist
+    asset_regex: "VisualCppRedist_AIO_x86_x64_.*\\.zip$"
+    fallback_url: "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+    fallback_filename: "vc_redist.x64.exe"
+    fallback_installer_type: exe
+    fallback_silent_args: "/install /quiet /norestart"
+    filename: "VisualCppRedist_AIO_x86_x64.zip"
+    core: true
+
+  - id: dotnet-desktop-8
+    name: ".NET 8 Desktop Runtime (x64)"
+    category: service_runtime
+    default_presets: [zaklad, kancelaria, servis-pc]
+    install_source: local_cache
+    installer_type: exe
+    silent_args: "/install /quiet /norestart"
+    winget_id: Microsoft.DotNet.DesktopRuntime.8
+    download_url: "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe"
+    filename: "windowsdesktop-runtime-8-win-x64.exe"
+    core: true
+
+  - id: crystaldiskinfo
+    name: "CrystalDiskInfo (SMART diagnostika)"
+    category: service_runtime
+    default_presets: [servis-pc]
+    install_source: local_cache
+    installer_type: exe
+    silent_args: "/VERYSILENT /NORESTART"
+    winget_id: CrystalDewWorld.CrystalDiskInfo
+    resolver: crystaldiskinfo_latest
+    filename: "CrystalDiskInfo.exe"
+    core: false
+
+  - id: hwinfo64
+    name: "HWiNFO64 (hardvérová diagnostika)"
+    category: service_runtime
+    default_presets: [servis-pc]
+    install_source: winget
+    installer_type: exe
+    silent_args: "/VERYSILENT /NORESTART"
+    winget_id: REALiX.HWiNFO
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: wiztree
+    name: "WizTree (analýza miesta na disku)"
+    category: service_runtime
+    default_presets: [servis-pc]
+    install_source: winget
+    installer_type: exe
+    silent_args: "/VERYSILENT /NORESTART"
+    winget_id: AntibodySoftware.WizTree
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: everything
+    name: "Everything Search (rýchle vyhľadávanie)"
+    category: service_runtime
+    default_presets: [servis-pc]
+    install_source: local_cache
+    installer_type: exe
+    silent_args: "/S"
+    winget_id: voidtools.Everything
+    resolver: everything_latest
+    filename: "Everything-x64-Setup.exe"
+    core: true
+
+  - id: sysinternals-core
+    name: "Sysinternals Suite (servisné utility)"
+    category: service_runtime
+    default_presets: [servis-pc]
+    install_source: local_cache
+    installer_type: zip
+    silent_args: ""
+    extract_dir: "C:\\Tools\\Sysinternals"
+    winget_id: Microsoft.Sysinternals.Suite
+    download_url: "https://download.sysinternals.com/files/SysinternalsSuite.zip"
+    filename: "SysinternalsSuite.zip"
+    core: true
+
+  - id: qemu-guest-agent
+    name: "QEMU Guest Agent (pre Proxmox/KVM VM)"
+    category: service_runtime
+    default_presets: []
+    install_source: local_cache
+    installer_type: msi
+    silent_args: "/qn /norestart"
+    winget_id: ""
+    local_existing_path: "drivers/virtio/qemu-ga-x86_64.msi"
+    filename: "qemu-ga-x86_64.msi"
+    vm_only: true
+    core: true
+
+  # --- Phase 4C: +14 WinGet balíkov ---
+  - id: cpu-z
+    name: "CPU-Z"
+    category: service_runtime
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: CPUID.CPU-Z
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: gpu-z
+    name: "GPU-Z"
+    category: service_runtime
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: TechPowerUp.GPU-Z
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: rufus
+    name: "Rufus"
+    category: service_runtime
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: Rufus.Rufus
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: powertoys
+    name: "Microsoft PowerToys"
+    category: service_runtime
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: Microsoft.PowerToys
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: teracopy
+    name: "TeraCopy"
+    category: service_runtime
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: CodeSector.TeraCopy
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: putty
+    name: "PuTTY (SSH / Serial)"
+    category: remote
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: PuTTY.PuTTY
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: winscp
+    name: "WinSCP (SFTP / SCP)"
+    category: remote
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: WinSCP.WinSCP
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: wireguard
+    name: "WireGuard VPN"
+    category: remote
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: WireGuard.WireGuard
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: bitwarden
+    name: "Bitwarden"
+    category: security
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: Bitwarden.Bitwarden
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: gimp
+    name: "GIMP"
+    category: graphics_media
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: GIMP.GIMP
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: paintdotnet
+    name: "Paint.NET"
+    category: graphics_media
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: dotPDNLLC.paintdotnet
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: obs-studio
+    name: "OBS Studio"
+    category: graphics_media
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: OBSProject.OBSStudio
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: vscode
+    name: "Visual Studio Code"
+    category: dev_admin
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: Microsoft.VisualStudioCode
+    download_url: ""
+    filename: ""
+    core: false
+
+  - id: git
+    name: "Git pre Windows"
+    category: dev_admin
+    default_presets: []
+    install_source: winget
+    installer_type: exe
+    silent_args: ""
+    winget_id: Git.Git
+    download_url: ""
+    filename: ""
+    core: false
