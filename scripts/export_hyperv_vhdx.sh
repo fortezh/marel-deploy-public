@@ -34,6 +34,8 @@ Voľby:
                            teamviewer-host.json, TeamViewer_Host.msi, cache/tftp-backup/*, toolbox/*, dropzone/*, logs/* a state.db
   --os-only                Vygeneruje len marel-os.vhdx
   --data-only              Vygeneruje len marel-data.vhdx
+  --marel-uid <UID>        UID vlastníka pre dátový disk pri --data-only (predvolene 0)
+  --marel-gid <GID>        GID vlastníka pre dátový disk pri --data-only (predvolene 0)
   -h, --help               Zobrazí nápovedu
 EOF
 }
@@ -49,6 +51,8 @@ while [[ $# -gt 0 ]]; do
     --sanitize) SANITIZE=1; shift ;;
     --os-only) DO_OS=1; DO_DATA=0; shift ;;
     --data-only) DO_OS=0; DO_DATA=1; shift ;;
+    --marel-uid) MAREL_UID="${2:?}"; shift 2 ;;
+    --marel-gid) MAREL_GID="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Neznámy prepínač: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -415,23 +419,31 @@ build_data_vhdx() {
   if [[ "${SANITIZE}" -eq 1 ]]; then
     if [[ -f "${MNT_DATA}/os_catalog_manifest.json" ]]; then
       python3 - "${MNT_DATA}/os_catalog_manifest.json" <<'PY_EOF'
-import json, sys
+import json, re, sys
 p = sys.argv[1]
 with open(p, "r", encoding="utf-8") as f:
     data = json.load(f)
 
-def clean_notes(obj):
+def sanitize_manifest(obj):
     if isinstance(obj, dict):
         for k, v in list(obj.items()):
-            if k == "note" and isinstance(v, str) and ("/mnt/pve/" in v or "Synology" in v):
+            if k == "note" and isinstance(v, str) and ("/mnt/pve/" in v or "Synology" in v or "BACBKUP" in v):
                 obj[k] = "ISO zatiaľ nie je nahrané; nahraj ISO cez Web Cockpit alebo do /srv/deploy/dropzone/."
+            elif k == "source" and isinstance(v, str):
+                cleaned = v.replace("Synology NAS", "Lokálne ISO").replace("Lokálny ZFS", "Lokálny katalóg")
+                cleaned = re.sub(r"/mnt/pve/[^\s\"')]+", "/srv/deploy/dropzone/", cleaned)
+                obj[k] = cleaned
+            elif isinstance(v, str) and ("/mnt/pve/" in v or "Synology" in v or "BACBKUP" in v):
+                cleaned = v.replace("Synology NAS", "Lokálne ISO").replace("Synology", "Lokálne ISO")
+                cleaned = re.sub(r"/mnt/pve/[^\s\"')]+", "/srv/deploy/dropzone/", cleaned)
+                obj[k] = cleaned
             else:
-                clean_notes(v)
+                sanitize_manifest(v)
     elif isinstance(obj, list):
         for item in obj:
-            clean_notes(item)
+            sanitize_manifest(item)
 
-clean_notes(data)
+sanitize_manifest(data)
 with open(p, "w", encoding="utf-8") as f:
     json.dump(data, f, ensure_ascii=False, indent=2)
 PY_EOF
