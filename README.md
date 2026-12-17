@@ -46,7 +46,8 @@ Po dokončení inštalácie otvorte Web Cockpit v prehliadači na `http://<IP-SE
 
 ---
 
-## Prevádzka v Hyper-V a prenositeľnosť
+## Inštalácia na platformy, Hyper-V a prenositeľnosť
 
-- Podrobný postup pre Hyper-V (Generation 2 UEFI, External Virtual Switch, vypnutie DHCP Guard, 2-diskový `.vhdx` export): [docs/HYPERV.md](docs/HYPERV.md)
+- Podrobný inštalačný návod pre všetky platformy (Hyper-V Gen 2 / `.vhdx` aj čistá VM, Proxmox VE, VMware Workstation / ESXi, VirtualBox, ProxyDHCP vs. izolovaná VLAN): [docs/INSTALL_PLATFORMS.md](docs/INSTALL_PLATFORMS.md)
+- Špecializovaný návod pre Hyper-V (Generation 2 UEFI, External Virtual Switch, vypnutie DHCP Guard, 2-diskový `.vhdx` export): [docs/HYPERV.md](docs/HYPERV.md)
 - Prenositeľnosť a obnova: [docs/PORTABILITY.md](docs/PORTABILITY.md)

@@ -1,14 +1,14 @@
 # MAREL Deploy v Hyper-V (Generation 2 UEFI)
 
-Tento návod pokrýva oba podporované spôsoby prevádzky MAREL Deploy na Windows Serveri alebo Windows 10/11 Pro s Hyper-V:
-- **Variant 1:** Predpripravený 2-diskový obraz (`marel-os.vhdx` + `marel-data.vhdx`) — nasadenie do 5 minút bez nutnosti sťahovať OS a nástroje.
+Tento návod pokrýva oba podporované spôsoby prevádzky MAREL Deploy na Windows Serveri alebo Windows 10/11 Pro s Hyper-V (návod aj pre Proxmox VE, VMware a VirtualBox nájdete v [docs/INSTALL_PLATFORMS.md](INSTALL_PLATFORMS.md)):
+- **Variant 1:** Predpripravený 2-diskový obraz (`marel-os.vhdx` 16 GiB + `marel-data.vhdx` 120 GiB) — nasadenie do 5 minút bez nutnosti sťahovať OS a nástroje.
 - **Variant 2:** Čistá Debian 12 / Ubuntu 24.04 VM s 1-príkazovým webovým inštalátorom.
 
 ---
 
 ## Povinné nastavenia Hyper-V VM (Kritické pre PXE & ProxyDHCP)
 
-1. **Generácia VM:** **Generation 2 (UEFI)**.
+1. **Generácia VM:** **Striktne Generation 2 (UEFI)**. (**Generation 1 / Legacy BIOS NIE JE podporovaná**, pretože `marel-os.vhdx` má GPT rozdelenie s 512 MiB FAT32 EFI oddielom `LABEL=EFI`, `grub-efi-amd64` a `shim-signed`.)
 2. **Pamäť (RAM):**
    - Minimálne `2048 MB`, odporúčané `4096 MB` (pre rýchlu prácu s veľkými Windows ISO).
    - **Vypnite Dynamic Memory** (ponechajte fixnú RAM).
@@ -36,8 +36,8 @@ Exportovaný obraz je **sanitizovaný (Zero-Secrets & Zero-Password)**: neobsahu
    - **SCSI Controller 0, Location 1:** pridajte druhý pevný disk `marel-data.vhdx` (`LABEL=MAREL_DATA`, automaticky sa pripojí do `/srv/deploy`).
    - Pripojte **External Virtual Switch** a overte, že **DHCP Guard je vypnutý**.
 3. Spustite VM a otvorte konzolu (*Connect*):
-   - Pri prvom prihlásení ako `root` na lokálnej konzole vás systém vyzve na zadanie **vlastného nového hesla**.
-   - Zistite pridelenú IP adresu príkazom `ip -4 addr show`.
+   - **Zero-Password prvé prihlásenie:** Obraz neobsahuje žiadne predvolené heslo (`root` má vypršané prázdne heslo na konzole, pričom SSH zakazuje prázdne heslá cez `PermitEmptyPasswords no` a `PermitRootLogin prohibit-password`). Pri prvom prihlásení ako `root` na lokálnej Hyper-V konzole vás systém vyzve na zadanie **vlastného nového hesla**.
+   - **Sieť (prednastavené DHCP):** Rozhrania `en*` / `eth*` používajú `systemd-networkd` s `DHCP=yes` (`/etc/systemd/network/20-wired-dhcp.network`, odporúčaná DHCP rezervácia na routeri). Pridelenú IP adresu zistíte príkazom `ip -4 addr show`.
    - `dnsmasq` pri každom štarte automaticky prispôsobí `dhcp-range` a `dhcp-boot` aktuálnej podsieti pomocou `scripts/marel-sync-network.sh`.
 4. Otvorte Web Cockpit na `http://<IP-VM>:8085/` a:
    - v prípade potreby nahrajte vlastný `rustdesk-config.toml` alebo nastavte vlastné TeamViewer Host ID + MSI (karta *2. Správa ISO & Katalógu*),
@@ -60,3 +60,14 @@ Exportovaný obraz je **sanitizovaný (Zero-Secrets & Zero-Password)**: neobsahu
 
 - **Switch DHCP Snooping:** Na manažovateľných switch-och s aktívnym DHCP Snoopingom označte uplink port Hyper-V servera ako *trusted* (alebo povoľte ProxyDHCP odpovede), inak switch zahodí ponuku na porte UDP 67/4011.
 - **Viacero VLAN / L3 routing:** ProxyDHCP funguje cez L2 broadcast. VM musí byť v tej istej VLAN ako cieľové PC, prípadne musí router posielať `ip helper-address` (DHCP relay) aj na IP adresu MAREL VM.
+
+---
+
+## Testovanie PXE klienta na tom istom Hyper-V hostiteľovi
+
+1. Vytvorte novú **Generation 2** testovaciu VM (`4096 MB` fixnej RAM, `2–4` vCPU, `64 GB+` disk; pre Windows 11 zapnite aj **TPM**).
+2. V *Settings → Security* **VYPNITE Secure Boot** (*Enable Secure Boot* nezaškrtnuté), pretože `ipxe.efi` a `wimboot` nie sú podpísané Microsoft 3rd Party UEFI CA.
+3. V *Settings → Firmware* posuňte **Network Adapter na 1. miesto** v *Boot Order*.
+4. Pripojte testovaciu VM na **rovnaký External Virtual Switch** (a prípadnú VLAN) ako MAREL Deploy server VM.
+
+Pre ostatné platformy (Proxmox VE, VMware Workstation / ESXi, VirtualBox) a režim izolovanej VLAN bez DHCP pozri [docs/INSTALL_PLATFORMS.md](INSTALL_PLATFORMS.md).
